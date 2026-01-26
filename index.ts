@@ -75,8 +75,24 @@ export const main = async (event: SQSEvent): Promise<void> => {
       );
     }
 
-    const parsedBody: S3Event = JSON.parse(record.body);
-    const s3Records = parsedBody.Records[0];
+    const parsedBody = JSON.parse(record.body);
+    console.log("Parsed body:", parsedBody);
+
+    if (parsedBody?.Event === "s3:TestEvent") {
+      console.log("S3 TestEvent received. Skipping processing.");
+      return;
+    }
+
+    if (
+      !parsedBody?.Records ||
+      !Array.isArray(parsedBody.Records) ||
+      parsedBody.Records.length === 0
+    ) {
+      console.warn("Unknown or malformed SQS message, skipping:", parsedBody);
+      return;
+    }
+
+    const s3Records = (parsedBody as S3Event).Records[0];
 
     if (!parsedBody || !s3Records) {
       throw new Error(
@@ -115,8 +131,6 @@ export const main = async (event: SQSEvent): Promise<void> => {
       throw new Error("Invalid S3 object key format.");
     }
 
-    const requestedHeight = fileName.split(".")[0];
-
     const FileResponse: GetCommandOutput = await docClient.send(
       new GetCommand({
         TableName: DB_FILES_TABLE_NAME,
@@ -137,16 +151,31 @@ export const main = async (event: SQSEvent): Promise<void> => {
 
     let fileProcessed = false;
 
-    if (contentType === "image") {
-      const fileItemImage = fileItem as IFileTableItemImage;
+    if (contentType.startsWith("image")) {
+      console.log("Received image file, skipping processing.");
+      // console.log(
+      //   "Received image file, checking if all variants are processed.",
+      // );
+      // const fileItemImage = fileItem as IFileTableItemImage;
 
-      const { imgJpegKey, imgJpegSize, imgWebpKey, imgWebpSize } =
-        fileItemImage;
+      // const { imgJpegKey, imgJpegSize, imgWebpKey, imgWebpSize } =
+      //   fileItemImage;
 
-      if (imgJpegKey && imgJpegSize && imgWebpKey && imgWebpSize) {
-        fileProcessed = true;
-      }
-    } else if (contentType === "video") {
+      // if (
+      //   imgJpegKey &&
+      //   imgJpegSize !== undefined &&
+      //   imgWebpKey &&
+      //   imgWebpSize !== undefined
+      // ) {
+      //   fileProcessed = true;
+      //   console.log("All variants of image file are processed.");
+      // } else {
+      //   console.log("Not all variants of image file are processed.");
+      // }
+    } else if (contentType.startsWith("video")) {
+      console.log(
+        "Video file received, checking if all requested heights are processed.",
+      );
       const fileItemVideo = fileItem as IFileTableItemVideo;
 
       const {
@@ -165,11 +194,9 @@ export const main = async (event: SQSEvent): Promise<void> => {
           throw new Error("Invalid segments status.");
         }
         if (
-          !(
-            checkIfAllProcessed(total1080pSegmentsStatus) ||
-            checkIfAllProcessed(total720pSegmentsStatus) ||
-            checkIfAllProcessed(total480pSegmentsStatus)
-          )
+          checkIfAllProcessed(total1080pSegmentsStatus) ||
+          checkIfAllProcessed(total720pSegmentsStatus) ||
+          checkIfAllProcessed(total480pSegmentsStatus)
         ) {
           fileProcessed = true;
         }
@@ -178,10 +205,8 @@ export const main = async (event: SQSEvent): Promise<void> => {
           throw new Error("Invalid segments status.");
         }
         if (
-          !(
-            checkIfAllProcessed(total720pSegmentsStatus) ||
-            checkIfAllProcessed(total480pSegmentsStatus)
-          )
+          checkIfAllProcessed(total720pSegmentsStatus) ||
+          checkIfAllProcessed(total480pSegmentsStatus)
         ) {
           fileProcessed = true;
         }
@@ -189,17 +214,24 @@ export const main = async (event: SQSEvent): Promise<void> => {
         if (!total480pSegmentsStatus) {
           throw new Error("Invalid segments status.");
         }
-        if (!checkIfAllProcessed(total480pSegmentsStatus)) {
+        if (checkIfAllProcessed(total480pSegmentsStatus)) {
           fileProcessed = true;
         }
       } else {
         fileProcessed = true;
+      }
+
+      if (fileProcessed) {
+        console.log("All variants of video file are processed.");
+      } else {
+        console.log("Not all variants of video file are processed.");
       }
     } else {
       throw new Error("Invalid content type.");
     }
 
     if (fileProcessed) {
+      console.log("Updating file status to processed.");
       await docClient.send(
         new UpdateCommand({
           TableName: DB_FILES_TABLE_NAME,
@@ -212,8 +244,11 @@ export const main = async (event: SQSEvent): Promise<void> => {
           },
         }),
       );
+      console.log("File status updated to processed.");
     }
-
+    console.log(
+      "Processing completed, returning to delete message from queue.",
+    );
     return;
   } catch (error) {
     console.error(error);

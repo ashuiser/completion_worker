@@ -15,6 +15,6 @@ WORKDIR ${LAMBDA_TASK_ROOT}
 COPY package*.json ./
 RUN npm install --omit=dev
 
-COPY dist/index.js ./
+COPY --from=tsbuild ${LAMBDA_TASK_ROOT}/dist/index.js ./index.js
 
 CMD ["index.main"]
